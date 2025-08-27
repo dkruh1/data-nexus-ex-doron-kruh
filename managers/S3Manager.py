@@ -1,6 +1,11 @@
 import boto3
 import json
 import config  # Import the config file
+from urllib.parse import urlparse, unquote
+from botocore.exceptions import ClientError
+import logging
+
+logger = logging.getLogger(__name__)
 
 with open('secrets.json') as r:
     try:
@@ -21,3 +26,40 @@ class S3Manager:
                 raise Exception("Error: Missing required AWS credentials in 'secrets.json'")
         else:
             raise Exception("Error: AWS credentials not found. Please provide a valid 'secrets.json'.")
+
+    def read_file(self, s3_path:str):
+        """Read and return file content from S3 for the given path.
+
+        Supports paths like:
+        - s3://bucket/key
+        - bucket/key
+        """
+        logger.info(f"Reading file from S3: {s3_path}")
+        if not s3_path or not isinstance(s3_path, str):
+            raise ValueError("s3_path must be a non-empty string")
+
+        bucket = None
+        key = None
+
+        if s3_path.startswith("s3://"):
+            parsed = urlparse(s3_path)
+            bucket = parsed.netloc
+            key = parsed.path.lstrip('/')
+        else:
+            parts = s3_path.split('/', 1)
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                raise ValueError("s3_path must be in the form 's3://bucket/key' or 'bucket/key'")
+            bucket, key = parts[0], parts[1]
+
+        bucket = unquote(bucket)
+        key = unquote(key)
+
+        try:
+            response = self.s3.get_object(Bucket=bucket, Key=key)
+            logger.info(f"File read successfully from S3: {s3_path}")
+            return response['Body'].read()
+        except ClientError as e:
+            logger.error(f"Failed to read S3 object s3://{bucket}/{key}: {e}")
+            code = e.response.get('Error', {}).get('Code', 'Unknown')
+            message = e.response.get('Error', {}).get('Message', str(e))
+            raise Exception(f"Failed to read S3 object s3://{bucket}/{key}: {code} - {message}") from e
