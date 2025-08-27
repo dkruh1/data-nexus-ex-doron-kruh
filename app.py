@@ -5,8 +5,10 @@ import time
 import uuid
 import requests
 import json as json_module
+from managers.DynamoDBManager import DynamoDBManager
 from managers.S3Manager import S3Manager
 from managers.DicomManager import DicomManager
+from botocore.exceptions import ClientError
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -14,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 s3_manager = S3Manager()
 dicom_manager = DicomManager()
+dynamodb_manager = DynamoDBManager()
 
 
 BUCKET = "data-apps-ex"
@@ -28,15 +31,16 @@ def health():
 @app.route('/dicom-metadata', methods=['GET'])
 def get_dicom_metadata():
     try:
-        logger.info(f"Getting DICOM metadata for file: {request.args.get('file_path')}")
-        file_path = request.args.get('file_path')
+        logger.info(f"Getting DICOM metadata for file: {request.args.get('s3_path')}")
+        s3_path = request.args.get('s3_path')
         
-        if not file_path:
-            logger.error("file_path parameter is missing")
-            return jsonify({'error': 'file_path parameter is required'}), 400
+        if not s3_path:
+            logger.error("s3_path parameter is missing")
+            return jsonify({'error': 's3_path parameter is required'}), 400
         
-        file_content = s3_manager.read_file(file_path)
+        file_content = s3_manager.read_file(s3_path)
         metadata = dicom_manager.extract_metadata(file_content)
+        metadata['s3_path'] = s3_path
         return jsonify(metadata), 200
         
     except ValueError as e:
@@ -102,7 +106,22 @@ def upload_json_to_s3():
 
 @app.route('/fetch-dicom-metadata', methods=['GET'])
 def fetch_dicom_metadata_from_dynamo():
-    raise NotImplementedError("This method is not implemented yet")
+    try:
+        s3_path = request.args.get('s3_path')
+        logger.info(f"Fetching DICOM metadata from DynamoDB for s3_path: {s3_path}")
+        if not s3_path:
+            logger.error("s3_path parameter is missing")
+            return jsonify({'error': 's3_path parameter is required'}), 400
+        result = dynamodb_manager.get_json_from_dynamodb(s3_path)
+        return jsonify(result), 200
+    except Exception as e:
+        # Handle boto3 ClientError with ResourceNotFoundException code
+        
+        if isinstance(e, ClientError) and e.response.get('Error', {}).get('Code') == 'ResourceNotFoundException':
+            logger.warning(f"No item found in DynamoDB for key: {s3_path}")
+            return jsonify({'error': 'Item not found'}), 404
+        logger.error(f"Error fetching DICOM metadata from DynamoDB: {str(e)}", exc_info=True)
+        return jsonify({'error': 'Failed to fetch item from DynamoDB. Please try again later.'}), 500
 
 if __name__ == '__main__':
     app.run(debug=True)
