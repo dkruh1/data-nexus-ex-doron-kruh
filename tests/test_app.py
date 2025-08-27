@@ -96,3 +96,110 @@ class TestApp:
         
         assert response.status_code == 400
         assert response.json == {'error': 'Invalid file path format'}
+
+    @patch('app.s3_manager')
+    @patch('requests.put')
+    def test_upload_json_to_s3_success(self, mock_requests_put, mock_s3_mgr, client):
+        """Test successful JSON upload to S3."""
+        # Mock data
+        mock_presigned_url = "https://presigned-url-for-upload.com"
+        mock_s3_mgr.get_presign_put_url.return_value = mock_presigned_url
+        
+        # Mock successful S3 upload response
+        mock_upload_response = Mock()
+        mock_upload_response.status_code = 200
+        mock_requests_put.return_value = mock_upload_response
+        
+        # Test JSON payload
+        json_payload = {"key": "value", "data": "test"}
+        
+        # Make request
+        response = client.post('/upload-json-to-s3', json=json_payload)
+        
+        # Assertions
+        assert response.status_code == 200
+        response_data = response.json
+        assert 'message' in response_data
+        assert 'filename' in response_data
+        assert 'bucket' in response_data
+        assert 's3_path' in response_data
+        assert 'size_bytes' in response_data
+        assert 'upload_timestamp' in response_data
+        
+        # Verify response content
+        assert response_data['message'] == 'JSON uploaded successfully to S3'
+        assert response_data['bucket'] == 'data-apps-ex'
+        assert response_data['s3_path'].startswith('s3://data-apps-ex/json/')
+        
+        # Verify filename format
+        filename = response_data['filename']
+        assert filename.startswith('json/')
+        assert filename.endswith('.json')
+        assert '_' in filename  # timestamp_id format
+        
+        # Verify S3 manager was called
+        mock_s3_mgr.get_presign_put_url.assert_called_once()
+        call_args = mock_s3_mgr.get_presign_put_url.call_args
+        assert call_args[0][0] == 'data-apps-ex'  # bucket
+        assert call_args[0][1].startswith('json/')  # key starts with prefix
+        assert call_args[0][1].endswith('.json')  # key ends with .json
+        
+        # Verify requests.put was called with correct parameters
+        mock_requests_put.assert_called_once()
+        put_call_args = mock_requests_put.call_args
+        assert put_call_args[0][0] == mock_presigned_url  # URL
+        assert put_call_args[1]['headers']['Content-Type'] == 'application/json'
+
+    def test_upload_json_to_s3_no_json_content(self, client):
+        """Test error when request doesn't contain JSON content."""
+        response = client.post('/upload-json-to-s3', data="not json")
+        
+        assert response.status_code == 400
+        assert response.json == {'error': 'Request must contain JSON data'}
+
+    def test_upload_json_to_s3_empty_json(self, client):
+        """Test error when JSON payload is empty."""
+        response = client.post('/upload-json-to-s3', json={})
+        
+        assert response.status_code == 400
+        assert response.json == {'error': 'Empty JSON payload'}
+
+    def test_upload_json_to_s3_no_content_type(self, client):
+        """Test error when no content type is specified."""
+        response = client.post('/upload-json-to-s3', data='{"key": "value"}')
+        
+        assert response.status_code == 400
+        assert response.json == {'error': 'Request must contain JSON data'}
+
+    @patch('app.s3_manager')
+    @patch('requests.put')
+    def test_upload_json_to_s3_s3_error(self, mock_requests_put, mock_s3_mgr, client):
+        """Test error handling when S3 presigned URL generation fails."""
+        # Mock S3 error
+        mock_s3_mgr.get_presign_put_url.side_effect = Exception("S3 connection failed")
+        
+        json_payload = {"key": "value"}
+        response = client.post('/upload-json-to-s3', json=json_payload)
+        
+        assert response.status_code == 500
+        assert response.json == {'error': 'Failed to upload JSON to S3. Please try again later.'}
+
+    @patch('app.s3_manager')
+    @patch('requests.put')
+    def test_upload_json_to_s3_upload_failure(self, mock_requests_put, mock_s3_mgr, client):
+        """Test error handling when S3 upload fails."""
+        # Mock successful presigned URL generation
+        mock_presigned_url = "https://presigned-url-for-upload.com"
+        mock_s3_mgr.get_presign_put_url.return_value = mock_presigned_url
+        
+        # Mock failed S3 upload response
+        mock_upload_response = Mock()
+        mock_upload_response.status_code = 500
+        mock_upload_response.text = "Internal Server Error"
+        mock_requests_put.return_value = mock_upload_response
+        
+        json_payload = {"key": "value"}
+        response = client.post('/upload-json-to-s3', json=json_payload)
+        
+        assert response.status_code == 500
+        assert response.json == {'error': 'Failed to upload JSON to S3'}
