@@ -63,3 +63,32 @@ class S3Manager:
             code = e.response.get('Error', {}).get('Code', 'Unknown')
             message = e.response.get('Error', {}).get('Message', str(e))
             raise Exception(f"Failed to read S3 object s3://{bucket}/{key}: {code} - {message}") from e
+
+    def get_presign_put_url(self, bucket, key, expires=900, content_type="application/json"):
+        """Generate a presigned URL for uploading content to S3.
+        
+        Args:
+            bucket (str): S3 bucket name
+            key (str): S3 object key
+            expires (int): URL expiration time in seconds (default: 900)
+            content_type (str): Content type for the upload (default: application/json)
+        
+        Returns:
+            str: Presigned URL for PUT operation
+        """
+        logger.info(f"Generating presigned PUT URL for s3://{bucket}/{key} with content-type: {content_type}")
+        try:
+            presigned_url = self.s3.generate_presigned_url(
+                ClientMethod="put_object",
+                Params={
+                    "Bucket": bucket, 
+                    "Key": key, 
+                    "ContentType": content_type
+                },
+                ExpiresIn=expires
+            )
+            logger.info(f"Presigned PUT URL generated successfully for s3://{bucket}/{key}")
+            return presigned_url
+        except Exception as e:
+            logger.error(f"Failed to generate presigned PUT URL for s3://{bucket}/{key}: {e}")
+            raise Exception(f"Failed to generate presigned PUT URL: {str(e)}") from e
